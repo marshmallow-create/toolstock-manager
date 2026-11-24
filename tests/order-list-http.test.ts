@@ -58,8 +58,11 @@ test('発注APIは認証・権限・Originを確認し箱発注から入出庫�
  const post=(path:string,role:string|undefined,body:unknown,from=origin)=>request(path,role,{method:'POST',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify(body)});
  const service=new MastersService(fixture.db);
  await service.updateTool(fixture.tokens.ADMIN,toolId,{name:'発注対象ドリル',category:'DRILL',unit:'個',active:true,reorder_point:5,order_unit:'箱',units_per_order:10,unit_price:'5000'});
+ const before=(await (await request('/api/orders','WORKER')).json()).items[0];
+ await service.updateTool(fixture.tokens.ADMIN,toolId,{name:'発注対象ドリル',category:'DRILL',active:true,reorder_point:5,order_quantity:2});
  const entries=await (await request('/api/orders','ADMIN')).json();
  const payload={tool_id:toolId,entry_id:entries.items[0].id,quantity:2,expected_units_per_order:10,request_key:randomUUID()};
+ assert.equal((await post('/api/orders','WORKER',{...payload,entry_id:before.id,quantity:before.quantity})).status,409);
  assert.equal((await post('/api/orders',undefined,payload)).status,401);
  assert.equal((await post('/api/orders','ADMIN',payload,'https://evil.invalid')).status,403);
  const created=await post('/api/orders','WORKER',payload);assert.equal(created.status,200);const order=(await created.json()).order;

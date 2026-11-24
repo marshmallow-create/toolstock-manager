@@ -13,24 +13,22 @@ export class AuthService {
  constructor(private db:PrismaClient, private clock:()=>Date=()=>new Date()) {}
  async login(code:string,password:string) {
   if(typeof code!=='string'||typeof password!=='string'||code.length>32||password.length>MAX_PASSWORD_LENGTH||!code.trim()||!password) throw denied();
-  const employee_code=code.trim().toUpperCase(), now=this.clock();
-  const result=await this.db.$transaction(async tx=>{
-   const key=tokenHash(employee_code);
-   let attempt=await tx.loginAttempt.upsert({where:{key},create:{key,attempts:1,started_at:now},update:{attempts:{increment:1}}});
-   if(now.getTime()-attempt.started_at.getTime()>=15*60_000) attempt=await tx.loginAttempt.update({where:{key},data:{attempts:1,started_at:now}});
-   if(attempt.attempts>5) return {error:new AuthError(429,'試行回数が上限に達しました。15分後に再試行してください')};
-   await tx.$queryRaw`SELECT id FROM users WHERE employee_code=${employee_code} FOR UPDATE`;
-   const user=await tx.user.findUnique({where:{employee_code}});
-   const valid=await verifyPassword(password,user?.password_hash??null);
-   if(!user||!user.active||user.deleted_at||!valid) return {error:denied()};
+  const employee_code=code.trim().toUpperCase();
+  const candidate=await this.db.user.findUnique({where:{employee_code},select:{id:true,password_hash:true,active:true,deleted_at:true}});
+  const valid=await verifyPassword(password,candidate?.password_hash??null);
+  if(!candidate||!candidate.active||candidate.deleted_at||!valid)throw denied();
+
+  return this.db.$transaction(async tx=>{
+   // Once locked, recheck the credentials and account state used for verification.
+   await tx.$queryRaw`SELECT id FROM users WHERE id=${candidate.id}::uuid FOR UPDATE`;
+   const user=await tx.user.findFirst({where:{id:candidate.id,employee_code,password_hash:candidate.password_hash,active:true,deleted_at:null},select:selectUser});
+   if(!user)throw denied();
+   const now=this.clock();
    const token=createToken();
    await tx.session.create({data:{token_hash:tokenHash(token),user_id:user.id,created_at:now,last_seen_at:now,expires_at:new Date(now.getTime()+MAX_MS)}});
-   await tx.loginAttempt.delete({where:{key}});
    await tx.auditLog.create({data:{actor_user_id:user.id,action:'SESSION_LOGIN',entity_type:'sessions',entity_id:tokenHash(token),details:{result:'success'}}});
-   return {token,user:await tx.user.findUniqueOrThrow({where:{id:user.id},select:selectUser})};
+   return {token,user};
   },{timeout:10_000});
-  if('error' in result) throw result.error;
-  return result;
  }
  private async authenticated(client:Client,token:string|undefined) {
   if(!token||!/^[A-Za-z0-9_-]{43}$/.test(token)) throw unauthorized();

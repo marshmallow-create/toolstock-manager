@@ -11,8 +11,8 @@ let f: Awaited<ReturnType<typeof databaseFixture>>, masters: MastersService, inv
 before(async () => { f = await databaseFixture('order_list_test'); masters = new MastersService(f.db); inventory = new InventoryService(f.db); });
 after(async () => { await f?.close(); });
 const token = (role = 'ADMIN') => f.tokens[role];
-async function stock(quantity = 10, reorder_point = 10) {
- const tool = await masters.createTool(token(), { tool_code: 'QUEUE-' + (++seq), name: '発注リスト工具', category: 'DRILL', department: '17314', unit: '本', on_hand: quantity, reorder_point, order_quantity: 7, unit_price: '123.45' });
+async function stock(quantity = 10, reorder_point = 10, order_quantity = 7) {
+ const tool = await masters.createTool(token(), { tool_code: 'QUEUE-' + (++seq), name: '発注リスト工具', category: 'DRILL', department: '17314', unit: '本', on_hand: quantity, reorder_point, order_quantity, unit_price: '123.45' });
  const balance = await f.db.stockBalance.findFirstOrThrow({ where: { tool_id: tool.id } });
  return { tool, location_id: balance.location_id };
 }
@@ -66,7 +66,7 @@ test('発注残は各発注の未入庫数を合計し、入庫済み・取消�
 
 test('発注済みの未入庫数を在庫に加算し入庫後も合計が発注ライン未満の出庫だけを掲載する',async()=>{
  const {registerOrder}=await import('../src/lib/orders/write');
- const s=await stock(10,10);
+ const s=await stock(10,10,2);
  await masters.updateTool(token(),s.tool.id,{name:s.tool.name,category:s.tool.category,active:true,reorder_point:10,units_per_order:5});
  await inventory.issue(token(),input(s));const queued=await entry(s);assert.ok(queued);
  await registerOrder(f.db,f.auth,token(),{tool_id:s.tool.id,entry_id:queued.id,quantity:2,expected_units_per_order:5,request_key:randomUUID()});
@@ -161,7 +161,7 @@ test('一覧は最新出庫日時・取引ID降順で50件ずつ返し巨大な�
 
 test('箱発注を在庫単位で集計し部分入庫・再送・取消を一体管理する',async()=>{
  const {registerOrder,cancelOrder}=await import('../src/lib/orders/write');
- const s=await stock(20,30);
+ const s=await stock(20,30,2);
  await masters.updateTool(token(),s.tool.id,{name:s.tool.name,category:s.tool.category,active:true,reorder_point:30,order_unit:'箱',units_per_order:10,unit_price:'5000'});
  await inventory.issue(token(),input(s));
  const queued=await entry(s);assert.ok(queued);
@@ -190,7 +190,7 @@ test('箱発注を在庫単位で集計し部分入庫・再送・取消を一�
 });
 
 test('紐付入庫の競合・監査失敗・誤工具では発注残と在庫を二重更新しない',async()=>{
- const {registerOrder}=await import('../src/lib/orders/write');const s=await stock(5,30);await inventory.issue(token(),input(s));
+ const {registerOrder}=await import('../src/lib/orders/write');const s=await stock(5,30,1);await inventory.issue(token(),input(s));
  const queued=await entry(s);assert.ok(queued);
  const order=await registerOrder(f.db,f.auth,token(),{tool_id:s.tool.id,entry_id:queued.id,quantity:1,expected_units_per_order:1,request_key:randomUUID()});
  const receipt={...input(s),tool_order_id:order.id};
@@ -205,7 +205,7 @@ test('紐付入庫の競合・監査失敗・誤工具では発注残と在庫�
 });
 
 test('発注登録の工具ロック待ちは再試行可能な409を返す',async()=>{
- const {registerOrder}=await import('../src/lib/orders/write');const s=await stock(5,30);await inventory.issue(token(),input(s));const queued=await entry(s);assert.ok(queued);
+ const {registerOrder}=await import('../src/lib/orders/write');const s=await stock(5,30,1);await inventory.issue(token(),input(s));const queued=await entry(s);assert.ok(queued);
  await f.admin.query('BEGIN');await f.admin.query('SELECT id FROM tools WHERE id=$1 FOR UPDATE',[s.tool.id]);
  try{await assert.rejects(registerOrder(f.db,f.auth,token(),{tool_id:s.tool.id,entry_id:queued.id,quantity:1,expected_units_per_order:1,request_key:randomUUID()}),(e:unknown)=>e instanceof AuthError&&e.status===409);}finally{await f.admin.query('ROLLBACK');}
 });
@@ -215,6 +215,7 @@ test('通常入庫は古い発注から未入庫数を減らし、分割・超�
  const s=await stock(20,30);
  const placed=[];
  for(const quantity of [5,7]){
+  await masters.updateTool(token(),s.tool.id,{name:s.tool.name,category:s.tool.category,active:true,reorder_point:30,order_quantity:quantity});
   await inventory.issue(token(),input(s));const queued=await entry(s);assert.ok(queued);
   placed.push(await registerOrder(f.db,f.auth,token(),{tool_id:s.tool.id,entry_id:queued.id,quantity,expected_units_per_order:1,request_key:randomUUID()}));
  }

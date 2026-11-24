@@ -163,23 +163,36 @@ test('管理者のユーザー登録・ロール変更・無効化が監査さ�
   assert.ok(!(await service.listUsers(token)).some(u=>'password_hash' in u));
   await assert.rejects(service.updateUser(token,(await service.authenticate(token)).id,{role:'WORKER',active:true,name:'self'}),status(409));
 });
-test('不正資格情報は一般化したエラーを返し、5回試行後は15分制限する',async()=>{
+test('不正資格情報は一般化したエラーを返し、匿名の試行記録をDBに残さない',async()=>{
+  const before=await db.loginAttempt.count();
   const messages:string[]=[];
   for(const code of ['MISSING',codes[1]]){
-    for(let i=0;i<5;i++) await assert.rejects(service.login(code,'wrong'),e=>{assert.ok(e instanceof AuthError); messages.push(e.message); return e.status===401;});
-    await assert.rejects(service.login(code,password),status(429));
+    await assert.rejects(service.login(code,'wrong'),e=>{assert.ok(e instanceof AuthError); messages.push(e.message); return e.status===401;});
   }
   assert.equal(new Set(messages).size,1);
-  now=new Date(now.getTime()+15*60_000);
+  assert.equal(await db.loginAttempt.count(),before);
   assert.equal((await service.login(codes[1],password)).user.role,'ADMIN');
 });
 
-
-test('同時ログイン失敗でも5回制限を超えて認証検証を通さない',async()=>{
- const results=await Promise.allSettled(Array.from({length:8},()=>service.login('PARALLEL-MISSING','wrong')));
- const statuses=results.map(r=>r.status==='rejected'?(r.reason as AuthError).status:200);
- assert.equal(statuses.filter(s=>s===401).length,5);assert.equal(statuses.filter(s=>s===429).length,3);
+test('旧試行記録の整理は直近の本人パスワード変更制限を保持する',async()=>{
+ const users=await db.user.findMany({where:{employee_code:{in:[...codes]}},orderBy:{employee_code:'asc'}});
+ const recentKey=tokenHash('password-change:'+users[0].id);
+ const expiredKey=tokenHash('password-change:'+users[1].id);
+ const anonymousKey=tokenHash(codes[1]);
+ const keys=[recentKey,expiredKey,anonymousKey];
+ const recent=new Date(),expired=new Date(recent.getTime()-16*60_000);
+ await db.loginAttempt.createMany({data:[
+  {key:recentKey,started_at:recent,attempts:2},
+  {key:expiredKey,started_at:expired,attempts:3},
+  {key:anonymousKey,started_at:recent,attempts:1},
+ ]});
+ try{
+  await admin.query(await readFile('prisma/migrations/20261124000000_cleanup_login_attempts/migration.sql','utf8'));
+  const remaining=await db.loginAttempt.findMany({where:{key:{in:keys}},select:{key:true,attempts:true}});
+  assert.deepEqual(remaining,[{key:recentKey,attempts:2}]);
+ }finally{await db.loginAttempt.deleteMany({where:{key:{in:keys}}});}
 });
+
 test('パスワード変更は既存セッションを失効し、旧パスワードを拒否する',async()=>{
  const {token}=await service.login(codes[1],password);
  const user=await db.user.findUniqueOrThrow({where:{employee_code:codes[0]}});
