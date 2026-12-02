@@ -7,6 +7,7 @@ import { AuthError } from '../src/lib/auth/service';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ToolForm } from '../src/components/masters';
+import { stockSummary } from '../src/lib/inventory/stock-summary';
 
 let fixture: Awaited<ReturnType<typeof databaseFixture>>;
 let service: MastersService;
@@ -45,6 +46,21 @@ test('Excel出力は検索結果全ページをコード順に返し認可と有
  await assert.rejects(service.exportTools(undefined,query),status(401));
  await assert.rejects(service.exportTools(fixture.tokens.ADMIN,{category:'不正'}),status(400));
  await fixture.db.tool.deleteMany({where:{tool_code:{startsWith:'EXPORT-'}}});
+});
+
+test('在庫状態で工具一覧・Excel出力を絞り込み、管理サマリーは有効な工具だけを数える',async()=>{
+ const before=await stockSummary(fixture.db);
+ const make=(suffix:string,on_hand:number,reorder_point:number)=>service.createTool(fixture.tokens.ADMIN,{tool_code:'STOCKF-'+suffix,name:'在庫状態',category:'DRILL',on_hand,reorder_point});
+ await make('ZERO',0,3);await make('LOW',2,5);await make('EDGE',5,5);await make('OK',9,5);
+ const inactive=await make('OFF',0,3);await fixture.db.tool.update({where:{id:inactive.id},data:{active:false}});
+ const codes=async(stock:string)=>(await service.listTools(fixture.tokens.WORKER,{tool_code:'STOCKF-',stock})).tools.map(tool=>tool.tool_code);
+ assert.deepEqual(await codes('zero'),['STOCKF-ZERO']);
+ assert.deepEqual(await codes('reorder'),['STOCKF-LOW','STOCKF-ZERO']);
+ assert.equal((await codes('')).length,4);
+ assert.deepEqual((await service.exportTools(fixture.tokens.ADMIN,{tool_code:'STOCKF-',stock:'reorder'})).map(tool=>tool.tool_code),['STOCKF-LOW','STOCKF-ZERO']);
+ await assert.rejects(service.listTools(fixture.tokens.WORKER,{stock:'empty'}),status(400));
+ const after=await stockSummary(fixture.db);
+ assert.equal(after.total-before.total,4);assert.equal(after.zero-before.zero,1);assert.equal(after.reorder-before.reorder,2);
 });
 
 test('工具フォームは整数単価の末尾.00だけを除き小数単価を丸めない', () => {

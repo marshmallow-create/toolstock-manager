@@ -32,6 +32,7 @@ export function WorkspaceShell({ title, user, page = 'other', children, pendingO
   {user && page !== 'dashboard' && <nav aria-label="メインナビゲーション" className="back-nav"><Link href="/dashboard">マイページへ戻る</Link></nav>}
   <header className={page === 'dashboard' ? 'page-header workspace-hero' : 'page-header'}>
    <h1 className="page-title">{title}</h1>
+   {page === 'dashboard' && <p className="hero-lead">在庫切れ・発注ライン割れの工具から優先して確認できます。</p>}
    {user && page === 'dashboard' && <DashboardMenu links={links} pendingOrderCount={pendingOrderCount} />}
   </header>
   <div className="min-w-0 text-sm">{children}</div>
