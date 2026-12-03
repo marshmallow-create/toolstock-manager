@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 export function DashboardMenu({ links, pendingOrderCount = 0 }: { links: { href: string; label: string }[]; pendingOrderCount?: number }) {
  const [open, setOpen] = useState(false), id = useId();
  const container = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
- const warning = pendingOrderCount > 0 ? <span aria-label={'発注リストに工具が' + pendingOrderCount + '件残っています'} className="ml-2 inline-flex rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900">{'要確認 ' + pendingOrderCount.toLocaleString('ja-JP') + '件'}</span> : null;
+ const warning = pendingOrderCount > 0 ? <span aria-label={'発注リストに工具が' + pendingOrderCount + '件残っています'} className="ml-2 inline-flex rounded-sm border border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900">{'要確認 ' + pendingOrderCount.toLocaleString('ja-JP') + '件'}</span> : null;
  useEffect(() => {
   if (!open) return;
   function outside(event: PointerEvent) {

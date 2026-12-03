@@ -4,6 +4,7 @@ import { can } from '../auth/permissions';
 import { text, integer, uuid, categoryValue, type Input } from './validation';
 import { categoryAliases } from '../tool-options';
 import { inventoryCost } from '../inventory/cost';
+import { stockFilterValue, toolIdsByStock } from '../inventory/stock-summary';
 
 function toolWhere(input: Input): Prisma.ToolWhereInput {
  const q = text(input.q ?? '', '検索語', 100, true), category = categoryValue(input.category, true);
@@ -14,9 +15,18 @@ function toolWhere(input: Input): Prisma.ToolWhereInput {
  return where;
 }
 
+/** 検索条件に在庫状態（在庫切れ・発注ライン割れ）の絞り込みを加える。 */
+async function stockAwareWhere(db: PrismaClient, input: Input): Promise<Prisma.ToolWhereInput> {
+ const base = toolWhere(input);
+ if (input.stock === undefined || input.stock === '') return base;
+ const stock = stockFilterValue(input.stock);
+ if (!stock) throw new AuthError(400, '在庫状態を確認してください');
+ return { AND: [base, { id: { in: await toolIdsByStock(db, stock) } }] };
+}
+
 export async function exportTools(db: PrismaClient, auth: AuthService, token: string | undefined, input: Input = {}) {
  const actor = await auth.authenticate(token, 'tools:export');
- const rows = await db.tool.findMany({where:toolWhere({...input,status:'active'}),orderBy:{tool_code:'asc'},select:{
+ const rows = await db.tool.findMany({where:await stockAwareWhere(db,{...input,status:'active'}),orderBy:{tool_code:'asc'},select:{
   tool_code:true,name:true,category:true,unit_price:true,department:true,shelf_code:true,units_per_order:true,
   stock_balances_tool_id_children:{select:{on_hand:true}},
   inventory_policies_tool_id_children:{select:{reorder_point:true}},
@@ -32,7 +42,7 @@ export async function exportTools(db: PrismaClient, auth: AuthService, token: st
 export async function listTools(db: PrismaClient, auth: AuthService, token: string | undefined, input: Input = {}) {
  const actor = await auth.authenticate(token, 'inventory:read');
  const showPrice = can(actor.role, 'prices:read');
- const where = toolWhere(input);
+ const where = await stockAwareWhere(db, input);
  const page = input.page === undefined ? 1 : integer(input.page, 'ページ', 1, Number.MAX_SAFE_INTEGER);
  const total = await db.tool.count({ where });
  const rows = page > Math.ceil(total / 50) ? [] : await db.tool.findMany({ where, orderBy: { tool_code: 'asc' }, skip: (page - 1) * 50, take: 50, include: {

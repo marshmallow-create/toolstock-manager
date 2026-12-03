@@ -46,7 +46,10 @@ async function login(code:string,candidatePassword=password){
 }
 const post=(path:string,cookie:string,body:unknown,from?:string)=>request(path,{method:'POST',headers:{'Content-Type':'application/json',Origin:from??origin,Cookie:cookie},body:JSON.stringify(body)});
 test('匿名ユーザーの保護画面はログインへ誘導しAPIは401',async()=>{
- assert.equal((await request('/login')).status,200);
+ const loginPage = await request('/login');
+ assert.equal(loginPage.status,200);
+ assert.equal(loginPage.headers.get('content-security-policy'), "frame-ancestors 'none'");
+ assert.equal(loginPage.headers.get('x-frame-options'),'DENY');
  for(const path of ['/dashboard','/admin/users','/account/password']){
   const r=await request(path);assert.equal(r.status,307);assert.ok(r.headers.get('location')?.includes('/login'));
  }

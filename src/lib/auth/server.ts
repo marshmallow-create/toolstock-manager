@@ -28,11 +28,13 @@ export async function readBody(request:Request,maxBytes=8192):Promise<Record<str
 }
 type MutationResult={body?:unknown;status?:number;token?:string|null;redirectTo?:string};
 type ErrorPath=string|((body?:Record<string,unknown>)=>string);
-export async function mutate(request:Request,successPath:string,errorPath:ErrorPath,operation:(body:Record<string,unknown>)=>Promise<MutationResult>) {
+export async function mutate(request:Request,successPath:string,errorPath:ErrorPath,operation:(body:Record<string,unknown>)=>Promise<MutationResult>,beforeBody?:()=>Response|undefined) {
  const form=request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded');
  let body:Record<string,unknown>|undefined;
  try {
   if(request.headers.get('origin')!==appOrigin()) throw new AuthError(403,'送信元を確認できません');
+  const rejection=beforeBody?.();
+  if(rejection)return rejection;
   body=await readBody(request);
   const result=await operation(body);
   const target=new URL(result.redirectTo??successPath,appOrigin());
