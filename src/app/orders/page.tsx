@@ -22,7 +22,10 @@ export default async function Orders({searchParams}:{searchParams:Promise<Search
  return <WorkspaceShell title="発注リスト" user={actor} page="orders">
   <Messages search={await searchParams}/>
   {error&&<p role="alert" className="mb-3 rounded bg-red-50 p-3 text-red-800">{error}</p>}
-  <p className="mb-2 text-right">{result.total}件 / {result.page}ページ（1ページ50件）</p>
+  <div className="order-summary">
+   <p>発注の確認待ち <strong>{result.total.toLocaleString('ja-JP')}件</strong></p>
+   <p className="text-xs text-slate-600">出庫後に「在庫＋発注済み」が発注ラインを下回った工具です。発注したら「発注の確認」で発注済みへ登録してください。（{result.page}ページ／1ページ50件）</p>
+  </div>
   {result.items.length?<div className="data-table overflow-x-auto rounded-xl bg-white"><table className="w-full whitespace-nowrap text-left text-sm leading-tight [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2.5">
    <caption className="sr-only">出庫後の在庫と発注済みの合計が発注ラインを下回った工具</caption>
    <thead><tr>{headers.map((label,index)=><th key={label} scope="col" className={'border-b'+([4,6].includes(index)?' numeric':'')}>{label}</th>)}</tr></thead>

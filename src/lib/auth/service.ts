@@ -9,8 +9,27 @@ const selectUser = {id:true,employee_code:true,name:true,role:true,active:true} 
 export type Viewer = {id:string;employee_code:string;name:string;role:Role;active:boolean};
 type Client = Prisma.TransactionClient;
 export const IDLE_MS=30*60_000, MAX_MS=8*60*60_000;
+const LOGIN_ATTEMPT_RETENTION_MS = 24 * 60 * 60_000;
+const LOGIN_ATTEMPT_CLEANUP_INTERVAL_MS = 15 * 60_000;
+let nextLoginAttemptCleanup = 0;
 export class AuthService {
  constructor(private db:PrismaClient, private clock:()=>Date=()=>new Date()) {}
+ async pruneExpiredLoginAttempts() {
+  const now = this.clock().getTime();
+  if (now < nextLoginAttemptCleanup) return;
+  nextLoginAttemptCleanup = now + LOGIN_ATTEMPT_CLEANUP_INTERVAL_MS;
+  const cutoff = new Date(now - LOGIN_ATTEMPT_RETENTION_MS);
+  try {
+   await this.db.$executeRaw`
+    DELETE FROM login_attempts WHERE key IN (
+     SELECT key FROM login_attempts WHERE started_at < ${cutoff}
+     ORDER BY started_at LIMIT 1000 FOR UPDATE SKIP LOCKED
+    )
+   `;
+  } catch {
+   console.error('期限切れのログイン試行記録を削除できませんでした');
+  }
+ }
  async login(code:string,password:string) {
   if(typeof code!=='string'||typeof password!=='string'||code.length>32||password.length>MAX_PASSWORD_LENGTH||!code.trim()||!password) throw denied();
   const employee_code=code.trim().toUpperCase(), now=this.clock();

@@ -1,4 +1,4 @@
-﻿import { test, before, after } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
@@ -35,6 +35,22 @@ before(async () => {
 after(async () => { await db?.$disconnect(); if(admin){ await admin.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE'); await admin.end(); } });
 
 const status = (code:number) => (e:unknown) => e instanceof AuthError && e.status===code;
+
+test('24時間より古い試行記録を削除し、期限内の記録を保持する', async () => {
+ const cutoff = now.getTime() - 24 * 60 * 60_000;
+ const expired = 'expired-' + randomUUID(), retained = 'retained-' + randomUUID();
+ await db.loginAttempt.createMany({data:[
+  {key:expired,attempts:5,started_at:new Date(cutoff-1)},
+  {key:retained,attempts:5,started_at:new Date(cutoff)},
+ ]});
+ try {
+  await service.pruneExpiredLoginAttempts();
+  assert.equal(await db.loginAttempt.findUnique({where:{key:expired}}),null);
+  assert.ok(await db.loginAttempt.findUnique({where:{key:retained}}));
+ } finally {
+  await db.loginAttempt.deleteMany({where:{key:{in:[expired,retained]}}});
+ }
+});
 
 test('削除済みユーザーを一覧から除外し、無効ユーザーは表示を維持する', async () => {
  const token=(await service.login(codes[1],password)).token;
