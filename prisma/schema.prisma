@@ -171,6 +171,7 @@ model LoginAttempt {
  key String @id
  attempts Int
  started_at DateTime @db.Timestamptz(3)
+ @@index([started_at])
  @@map("login_attempts")
 }
 
