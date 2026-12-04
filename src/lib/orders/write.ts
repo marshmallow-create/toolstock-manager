@@ -45,17 +45,21 @@ export async function registerOrder(db:PrismaClient,auth:AuthService,token:strin
 }
 export async function cancelOrder(db:PrismaClient,auth:AuthService,token:string|undefined,id:string,input:Input):Promise<Result> {
  await auth.authenticate(token,'orders:manage');id=uuid(id);const key='tool-order-cancel:'+uuid(input.request_key);
+ // Omitted quantity cancels the whole remainder; otherwise cancel that many stock units (partial correction).
+ const requested=input.quantity===undefined||input.quantity===''?null:integer(input.quantity,'取消数',1);
  return auth.inventoryAuthorized(token,['orders:manage'],async(tx,actor)=>{
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(current_schema()),hashtext(${key}))`;
   const previous=await tx.auditLog.findFirst({where:{action:'TOOL_ORDER_CANCELLED',entity_id:key}});
-  if(previous){const saved=previous.details as unknown as {order_id:string;result:Result};if(previous.actor_user_id!==actor.id||saved.order_id!==id)throw new AuthError(409,'同じリクエストキーを別の発注に使うことはできません');return saved.result;}
+  if(previous){const saved=previous.details as unknown as {order_id:string;requested_quantity?:number|null;result:Result};if(previous.actor_user_id!==actor.id||saved.order_id!==id||(saved.requested_quantity??null)!==requested)throw new AuthError(409,'同じリクエストキーを別の発注に使うことはできません');return saved.result;}
   const found=await tx.toolOrder.findUnique({where:{id}});if(!found)throw new AuthError(404,'発注が見つかりません');
   await tx.$queryRaw`SELECT id FROM tools WHERE id=${found.tool_id}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM tool_orders WHERE id=${id}::uuid FOR UPDATE`;
   const order=await tx.toolOrder.findUniqueOrThrow({where:{id}});
   const remainder=order.stock_quantity-order.received_quantity-order.cancelled_quantity;
   if(remainder<=0)throw new AuthError(409,'取消できる未入庫数がありません');
-  const updated=await tx.toolOrder.update({where:{id},data:{cancelled_quantity:{increment:remainder}}});
-  const saved=result(updated);await audit(tx,actor.id,'TOOL_ORDER_CANCELLED','tool_orders',key,{order_id:id,cancelled_quantity:remainder,result:saved});return saved;
+  if(requested!==null&&requested>remainder)throw new AuthError(409,'取消数が未入庫数（'+remainder+'）を超えています。再読み込みしてください');
+  const quantity=requested??remainder;
+  const updated=await tx.toolOrder.update({where:{id},data:{cancelled_quantity:{increment:quantity}}});
+  const saved=result(updated);await audit(tx,actor.id,'TOOL_ORDER_CANCELLED','tool_orders',key,{order_id:id,requested_quantity:requested,cancelled_quantity:quantity,result:saved});return saved;
  }).catch(translateError);
 }

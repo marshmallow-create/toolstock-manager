@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client';
 import { AuthService } from '../auth/service';
 import { can } from '../auth/permissions';
-import { integer, type Input } from '../masters/validation';
+import { integer, uuid, type Input } from '../masters/validation';
 
 const entrySelect = {
  id: true,
@@ -35,4 +35,16 @@ export async function listOrders(db: PrismaClient, auth: AuthService, token: str
   };
  });
  return { items, total, page, pageSize: 50 };
+}
+
+// Orders of one tool that still have un-received, un-cancelled quantity (admin correction view).
+export async function listOpenToolOrders(db: PrismaClient, auth: AuthService, token: string | undefined, toolId: string) {
+ await auth.authenticate(token, 'orders:manage');
+ toolId = uuid(toolId);
+ const orders = await db.toolOrder.findMany({
+  where: { tool_id: toolId },
+  select: { id: true, created_at: true, order_quantity: true, units_per_order: true, stock_quantity: true, received_quantity: true, cancelled_quantity: true, actor: { select: { name: true } } },
+  orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+ });
+ return orders.map(order => ({ ...order, remaining: order.stock_quantity - order.received_quantity - order.cancelled_quantity })).filter(order => order.remaining > 0);
 }

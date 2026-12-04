@@ -232,3 +232,27 @@ test('通常入庫は古い発注から未入庫数を減らし、分割・超�
  await inventory.reverse(token(),{transaction_id:extra.id,request_key:randomUUID()});
  assert.equal((await masters.toolDetail(token(),s.tool.id)).on_order,12);
 });
+
+test('管理者は発注済みの未入庫分を数量指定で一部・全部取り消せ、未入庫の発注だけを一覧する',async()=>{
+ const {cancelOrder}=await import('../src/lib/orders/write');
+ const {listOpenToolOrders}=await import('../src/lib/orders/list');
+ const s=await stock(4,12);
+ const first=await order(s,10,3),done=await order(s,5,5),second=await order(s,6);
+ assert.deepEqual((await listOpenToolOrders(f.db,f.auth,token(),s.tool.id)).map(o=>[o.id,o.remaining]),[[first.id,7],[second.id,6]]);
+ assert.ok(!(await listOpenToolOrders(f.db,f.auth,token(),s.tool.id)).some(o=>o.id===done.id));
+ await assert.rejects(listOpenToolOrders(f.db,f.auth,token('WORKER'),s.tool.id),(e:unknown)=>e instanceof AuthError&&e.status===403);
+ await assert.rejects(cancelOrder(f.db,f.auth,token('WORKER'),first.id,{quantity:1,request_key:randomUUID()}),(e:unknown)=>e instanceof AuthError&&e.status===403);
+ for(const quantity of [0,-1,'1.5','x'])await assert.rejects(cancelOrder(f.db,f.auth,token(),first.id,{quantity,request_key:randomUUID()}),(e:unknown)=>e instanceof AuthError&&e.status===400);
+ await assert.rejects(cancelOrder(f.db,f.auth,token(),first.id,{quantity:8,request_key:randomUUID()}),(e:unknown)=>e instanceof AuthError&&e.status===409);
+ const req={quantity:'2',request_key:randomUUID()};
+ const partial=await cancelOrder(f.db,f.auth,token(),first.id,req);
+ assert.equal(partial.cancelled_quantity,2);assert.equal((await masters.toolDetail(token(),s.tool.id)).on_order,11);
+ assert.deepEqual(await cancelOrder(f.db,f.auth,token(),first.id,req),partial); // Replay does not cancel twice.
+ await assert.rejects(cancelOrder(f.db,f.auth,token(),first.id,{...req,quantity:3}),(e:unknown)=>e instanceof AuthError&&e.status===409);
+ assert.equal((await masters.toolDetail(token(),s.tool.id)).on_order,11);
+ await cancelOrder(f.db,f.auth,token(),first.id,{quantity:5,request_key:randomUUID()});
+ await cancelOrder(f.db,f.auth,token(),second.id,{request_key:randomUUID()});
+ assert.equal((await masters.toolDetail(token(),s.tool.id)).on_order,0);
+ assert.deepEqual(await listOpenToolOrders(f.db,f.auth,token(),s.tool.id),[]);
+ await assert.rejects(cancelOrder(f.db,f.auth,token(),first.id,{quantity:1,request_key:randomUUID()}),(e:unknown)=>e instanceof AuthError&&e.status===409);
+});

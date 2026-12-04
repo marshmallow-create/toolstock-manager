@@ -121,3 +121,19 @@ test('通常の入庫フォーム送信で発注済み数量が減り、入庫�
  assert.equal((await post('/api/inventory/reverse',{transaction_id:receipt.id,request_key:randomUUID()})).status,200);
  assert.equal((await service.toolDetail(fixture.tokens.ADMIN,tool.id)).on_order,7);
 });
+
+test('工具詳細の未入庫の発注は管理者だけに表示し、フォーム送信で一部取消・誤入力は詳細へ戻す',async()=>{
+ const service=new MastersService(fixture.db);
+ const tool=await service.createTool(fixture.tokens.ADMIN,{tool_code:'ORDER-FIX',name:'発注訂正対象',category:'DRILL',on_hand:2,reorder_point:5,order_quantity:7});
+ const order=await fixture.db.toolOrder.create({data:{tool_id:tool.id,created_by:fixture.users.ADMIN,request_key:randomUUID(),order_quantity:7,units_per_order:1,stock_quantity:7}});
+ const admin=await (await request('/tools/'+tool.id,'ADMIN')).text();
+ assert.match(admin,/未入庫の発注（管理者）/);assert.ok(admin.includes('action="/api/orders/'+order.id+'/cancel"'));
+ const worker=await (await request('/tools/'+tool.id,'WORKER')).text();
+ assert.doesNotMatch(worker,/未入庫の発注|\/api\/orders\/[0-9a-f-]+\/cancel/);
+ const submit=(quantity:string,role='ADMIN')=>request('/api/orders/'+order.id+'/cancel',role,{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({tool_id:tool.id,quantity,request_key:randomUUID()}).toString()});
+ const tooMany=await submit('8');assert.equal(tooMany.status,303);
+ const back=new URL(tooMany.headers.get('location')!);assert.equal(back.pathname,'/tools/'+tool.id);assert.match(back.searchParams.get('error')??'',/未入庫数/);
+ assert.equal((await submit('2','WORKER')).status,403);
+ const ok=await submit('2');assert.equal(ok.status,303);assert.equal(ok.headers.get('location'),origin+'/tools/'+tool.id+'?saved=1');
+ assert.equal((await service.toolDetail(fixture.tokens.ADMIN,tool.id)).on_order,5);
+});
